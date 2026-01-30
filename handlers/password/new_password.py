@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import re
-import string
-from urllib.parse import urlparse
 
 from aiogram import Router, types
 from aiogram.fsm.context import FSMContext
@@ -27,85 +22,68 @@ class Generate(StatesGroup):
 STATE_FIRST_MESSAGE_ID = "first_message_id"
 
 
-def _normalize_service_name(service: str) -> str:
-    service = service.strip()
-    if not service:
-        return ""
+def generate_password(service: str, code: str) -> str:
+    # Step 1: Process the service name
+    service = (service * 4)[:8] if len(service) <= 7 else service[:8]
 
-    # Если пользователь вставил URL, вытаскиваем хост.
-    try:
-        parsed = urlparse(service if "://" in service else f"https://{service}")
-        host = parsed.netloc or parsed.path
-    except Exception:
-        host = service
+    # Step 2: Initialize the password with the processed service name
+    password_chars = list(service)
 
-    host = host.strip().lower()
-    # Удаляем типовые префиксы.
-    for prefix in ("www.", "m."):
-        if host.startswith(prefix):
-            host = host[len(prefix):]
-    # Делаем коротким и стабильным.
-    host = re.sub(r"\s+", "", host)
-    return host[:128]
+    # Step 3: Process the code for transformation
+    for i in range(len(password_chars)):
+        transformation = int(code[i + 1])  # The code is 9 digits, we start from index 1
 
+        # Use a dictionary to map transformations to functions
+        transform_map = {
+            0: alphabet_position,
+            1: next_letter,
+            2: lambda x: next_letter(next_letter(x)),
+            3: lambda x: next_letter(next_letter(next_letter(x))),
+            4: previous_letter,
+            5: lambda x: previous_letter(previous_letter(x)),
+            6: lambda x: previous_letter(previous_letter(previous_letter(x))),
+        }
 
-def _get_policy_from_code(code: str) -> dict[str, bool]:
-    # Код состоит из 9 цифр: первая цифра задает простые переключатели вывода.
-    # 0 - ничего, 1 - первая заглавная, 2 - добавить '!', 3 - оба варианта
-    first = code[0]
-    return {
-        "capitalize_first": first in {"1", "3"},
-        "append_bang": first in {"2", "3"},
-    }
+        # Apply the transformation based on the code
+        if transformation in transform_map:
+            password_chars[i] = str(transform_map[transformation](password_chars[i]))
 
+    # Step 4: Adjust the password if code[0] contains '1', '2', or '3'
+    password_chars = [char.lower() for char in password_chars]
 
-def generate_password(service: str, code: str, length: int = 16) -> str:
-    """Детерминированный генератор паролей.
+    # Проверяем код и модифицируем пароль в зависимости от условий
+    if code[0] == "1":
+        password_chars[0] = password_chars[0].upper()  # Делаем первую букву заглавной
+    if code[0] == "2":
+        password_chars.append("!")  # Добавляем '!' если второй код равен '2'
+    if code[0] == "3":
+        password_chars[0] = password_chars[0].upper()  # Делаем первую букву заглавной
+        password_chars.append("!")  # Добавляем '!' если первый код равен '3'
 
-    Использует HMAC-SHA256(code, normalized_service) и преобразует результат в
-    пароль с нижним/верхним регистром, цифрами и символами.
-
-    Первая цифра 9-значного кода конфигурации служит простым переключателем
-    политики (заглавная первая / добавить '!').
-    """
-    service_norm = _normalize_service_name(service)
-    if not service_norm:
-        return ""
-
-    # HMAC-хэш с ключом.
-    digest = hmac.new(code.encode("utf-8"), service_norm.encode("utf-8"), hashlib.sha256).digest()
-
-    # Разворачиваем до достаточного числа байт для нужной длины.
-    material = digest
-    while len(material) < 64:
-        material += hashlib.sha256(material).digest()
-
-    # Наборы символов
-    lowers = string.ascii_lowercase
-    uppers = string.ascii_uppercase
-    digits = string.digits
-    symbols = "!@#$%^&*-_"
-    all_chars = lowers + uppers + digits + symbols
-
-    # Детерминированно обеспечиваем нужные классы символов.
-    out = []
-    out.append(lowers[material[0] % len(lowers)])
-    out.append(uppers[material[1] % len(uppers)])
-    out.append(digits[material[2] % len(digits)])
-    out.append(symbols[material[3] % len(symbols)])
-
-    for i in range(4, length):
-        out.append(all_chars[material[i] % len(all_chars)])
-
-    password = "".join(out)
-
-    policy = _get_policy_from_code(code)
-    if policy["capitalize_first"]:
-        password = password[0].upper() + password[1:]
-    if policy["append_bang"]:
-        password += "!"
-
+    # Объединяем символы в одну строку и возвращаем
+    password = "".join(password_chars)
     return password
+
+
+def next_letter(char: str) -> str:
+    """Return the next letter in the alphabet, wrapping around."""
+    if char.isalpha():
+        return "a" if char.lower() == "z" else chr(ord(char) + 1)
+    return char
+
+
+def previous_letter(char: str) -> str:
+    """Return the previous letter in the alphabet, wrapping around."""
+    if char.isalpha():
+        return "z" if char.lower() == "a" else chr(ord(char) - 1)
+    return char
+
+
+def alphabet_position(char: str) -> int:
+    """Return the alphabetical position of the character (1-based) for both English and Russian alphabets."""
+    if char.isalpha():
+        return ord(char.lower()) - ord("a") + 1
+    return -1  # Return -1 if the character is not an alphabetic character
 
 
 async def _ensure_main_message(callback_query: types.CallbackQuery, state: FSMContext) -> int:
@@ -202,7 +180,7 @@ async def save_service_name(message: types.Message, state: FSMContext) -> None:
     data = await state.get_data()
     main_id = data.get(STATE_FIRST_MESSAGE_ID)
 
-    raw_service = (message.text or "").strip()
+    raw_service = message.text or ""
 
     # Держим чат чистым.
     try:
@@ -213,8 +191,8 @@ async def save_service_name(message: types.Message, state: FSMContext) -> None:
     keyboard = InlineKeyboardMarkup(inline_keyboard=[])
     keyboard = await add_menu(keyboard)
 
-    service = _normalize_service_name(raw_service)
-    if not service:
+    service = raw_service
+    if not service.strip():
         await message.bot.edit_message_text(
             text="Название сервиса не может быть пустым, попробуйте снова.",
             chat_id=message.chat.id,
@@ -223,6 +201,8 @@ async def save_service_name(message: types.Message, state: FSMContext) -> None:
             reply_markup=keyboard,
         )
         return
+
+    await state.update_data(service=service)
 
     code = data.get("code")
     if not isinstance(code, str) or not re.fullmatch(r"^\d{9}$", code):
