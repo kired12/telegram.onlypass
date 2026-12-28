@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from aiogram import Bot
 
-from config import load_settings
+from onlypass.config import load_settings
 
 
 # Держим единый экземпляр бота для старых импортов.

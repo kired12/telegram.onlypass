@@ -5,15 +5,14 @@ import random
 from aiogram import Router, types
 from aiogram.fsm.context import FSMContext
 
-from handlers.keyboard import add_menu
-
+from onlypass.core.emojis import mark
+from onlypass.core.rich import edit_rich
+from onlypass.handlers.keyboard import add_menu
 
 router_password = Router()
 
-# Индексы по умолчанию для каждой строки (1 строка с 4 кнопками и 8 строк по 7 кнопок)
 DEFAULT_INDICES = [0] + [3] * 8
 
-# Кнопки для клавиатуры
 BUTTONS = [
     ["Ничего", "С заглавной", "Добавить❗️", "Оба варианта"],
     ["-3", "-2", "-1", "A", "+1", "+2", "+3"],
@@ -52,7 +51,6 @@ def generate_inline_keyboard(indices: list[int]) -> types.InlineKeyboardMarkup:
     for row_index, button_row in enumerate(BUTTONS):
         if row_index >= len(indices):
             break
-
         row = [
             types.InlineKeyboardButton(
                 text=f"{label} {'✅' if button_index == indices[row_index] else ''}".strip(),
@@ -65,7 +63,6 @@ def generate_inline_keyboard(indices: list[int]) -> types.InlineKeyboardMarkup:
     inline_keyboard.append(
         [types.InlineKeyboardButton(text="Случайный код 🎲", callback_data="random_config_code")]
     )
-
     return types.InlineKeyboardMarkup(inline_keyboard=inline_keyboard)
 
 
@@ -83,53 +80,58 @@ async def _set_indices(state: FSMContext, indices: list[int]) -> None:
 
 async def _render(call: types.CallbackQuery, state: FSMContext) -> None:
     indices = await _get_indices(state)
-    keyboard = generate_inline_keyboard(indices)
-    keyboard = await add_menu(keyboard)
+    keyboard = await add_menu(generate_inline_keyboard(indices))
 
     selected_buttons = [BUTTONS[i][indices[i]] for i in range(len(BUTTONS))]
     config_code = "".join(map(get_code_mapping, selected_buttons))
 
-    text = (
-        f"Придумайте код конфигурации, ваш текущий код: <code>{config_code}</code> 🔑\n\n"
-        "<b>⚠️ Обязательно сохраните код в безопасном месте, чтобы не потерять доступ к своим паролям!</b>"
+    rich_html = (
+        f"<h2>{mark('edit', rich=True)} Конструктор кода</h2>"
+        f"<table compact striped>"
+        f"<tr><th>Ваш код</th><td><code>{config_code}</code></td></tr>"
+        f"<tr><th>Модификатор</th><td>{selected_buttons[0]}</td></tr>"
+        "</table>"
+        "<blockquote>⚠️ Сохраните код в надёжном месте — бот его не запоминает.</blockquote>"
+        "<details><summary>Что значат строки?</summary>"
+        "<p><b>1-я строка</b> задаёт заглавную букву и «!».<br>"
+        "<b>Строки 2–9</b> задают сдвиг каждой из 8 букв названия сервиса.</p></details>"
     )
-
-    await call.message.edit_text(text=text, parse_mode="html", reply_markup=keyboard)
+    fallback_html = (
+        f"Придумайте код конфигурации, ваш текущий код: <code>{config_code}</code> 🔑\n\n"
+        "<b>⚠️ Обязательно сохраните код в безопасном месте!</b>"
+    )
+    if call.message:
+        await edit_rich(call.message, rich_html, fallback_html, reply_markup=keyboard)
 
 
 @router_password.callback_query(lambda c: c.data == "create_code_OnlyPass")
 async def configure(callback_query: types.CallbackQuery, state: FSMContext) -> None:
     if await state.get_state() is not None:
         return
-
     await _set_indices(state, DEFAULT_INDICES[:])
     await _render(callback_query, state)
+    await callback_query.answer()
 
 
 @router_password.callback_query(lambda c: c.data and "|" in c.data)
 async def handle_button(call: types.CallbackQuery, state: FSMContext) -> None:
     if await state.get_state() is not None:
         return
-
     row_index, button_index = map(int, call.data.split("|", 1))
-
     indices = await _get_indices(state)
-    # Следим, чтобы длина совпадала с числом строк.
     while len(indices) < len(BUTTONS):
         indices.append(0)
-
     indices[row_index] = 0 if indices[row_index] == button_index else button_index
     await _set_indices(state, indices)
-
     await _render(call, state)
+    await call.answer()
 
 
 @router_password.callback_query(lambda c: c.data == "random_config_code")
 async def randomize_buttons(call: types.CallbackQuery, state: FSMContext) -> None:
     if await state.get_state() is not None:
         return
-
     random_indices = [random.randint(0, len(BUTTONS[row_index]) - 1) for row_index in range(len(BUTTONS))]
     await _set_indices(state, random_indices)
-
     await _render(call, state)
+    await call.answer()

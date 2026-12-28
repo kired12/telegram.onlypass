@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from aiogram import Router, types
 from aiogram.fsm.context import FSMContext
-from aiogram.types import InlineKeyboardMarkup
 
-from database.database import op_db_get_value
-from handlers.keyboard import add_menu
-
+from onlypass.core.emojis import mark
+from onlypass.core.rich import ActionButton, ButtonRows, e, edit_rich, fmt_plain_time, fmt_tg_time
+from onlypass.database.database import get_db
 
 router_menu = Router()
 
@@ -16,27 +15,33 @@ async def profile(callback_query: types.CallbackQuery, state: FSMContext) -> Non
     if await state.get_state() is not None:
         return
     user_id = callback_query.from_user.id
-    text, keyboard = await profile_handler(user_id)
-    await callback_query.message.edit_text(text=text, parse_mode="html", reply_markup=keyboard)
+    card = get_db().get_user_card(user_id, events_limit=0)
+    u = card["user"] if card else {"passwords_count": 0, "first_login": "never", "first_seen_ts": 0, "total_actions": 0}
 
+    pw_count = int(u.get("passwords_count") or 0)
+    first_ts = int(u.get("first_seen_ts") or 0)
+    first_str = u.get("first_login") or "—"
+    total_acts = int(u.get("total_actions") or 0)
 
-async def profile_handler(user_id: int):
-    passwords_count = op_db_get_value(user_id, "passwords_count")
-    vip = op_db_get_value(user_id, "VIP")
-
-    if vip in {"false", "refund", None}:
-        vip_text = "Нет 😢"
-    else:
-        vip_text = "Есть! Спасибо за поддержку 🤩"
-
-    first_login = op_db_get_value(user_id, "first_login") or "never"
-
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[])
-    keyboard = await add_menu(keyboard)
-
-    text = (
-        f"<b>Сгенерировано паролей:</b> {passwords_count} 🎰\n"
-        f"<b>Наличие VIP: </b>{vip_text}\n"
-        f"<b>Первый вход: </b>{first_login} ⏰"
+    rich_html = (
+        f"<h2>{mark('report', rich=True)} Профиль</h2>"
+        "<table compact striped>"
+        f"<tr><th>Сгенерировано паролей</th><td><b>{pw_count}</b></td></tr>"
+        f"<tr><th>Первый вход</th><td>{fmt_tg_time(first_ts) if first_ts else e(first_str)}</td></tr>"
+        f"<tr><th>Всего действий</th><td>{total_acts}</td></tr>"
+        "<tr><th>Доступ</th><td><b>Безлимитный</b> ✅</td></tr>"
+        "</table>"
     )
-    return text, keyboard
+    fallback_html = (
+        f"{mark('report')} <b>Профиль</b>\n\n"
+        f"🔑 Сгенерировано паролей: <b>{pw_count}</b>\n"
+        f"⏰ Первый вход: <b>{fmt_plain_time(first_ts) if first_ts else e(first_str)}</b>\n"
+        f"✅ Доступ: <b>Безлимитный</b>"
+    )
+    buttons: ButtonRows = [
+        [ActionButton("Сгенерировать пароль", "password_OnlyPass", emoji="edit", style="primary")],
+        [ActionButton("В меню", "menu_OnlyPass", emoji="archive")],
+    ]
+    if callback_query.message:
+        await edit_rich(callback_query.message, rich_html, fallback_html, buttons=buttons)
+    await callback_query.answer()

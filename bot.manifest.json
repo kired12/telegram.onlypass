@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 2,
+  "title": "OnlyPass - Генератор паролей 🔐",
+  "entry": "bot_onlypass.py",
+  "tokenEnv": "BOT_TOKEN",
+  "startup": "fail-fast",
+  "runtime": {
+    "mode": "supervised",
+    "callable": "onlypass.bot_onlypass:supervisor_main"
+  },
+  "profile": {
+    "description": "Запомни один пароль, но при этом используй везде разные - так гораздо безопаснее 👀\n\n/start"
+  },
+  "storage": [
+    {
+      "id": "data",
+      "kind": "sqlite",
+      "path": "database/onlypass.db",
+      "backup": true,
+      "admin": "tables"
+    }
+  ]
+}
